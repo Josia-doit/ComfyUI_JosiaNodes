@@ -3405,11 +3405,22 @@ app.registerExtension({
       node._jmsConfigured = true;
       // 由工作流 / 复制粘贴恢复出来的节点：保留用户自己保存的宽度，不再套用默认宽
       node._jmsFromWorkflow = true;
+      // 🔴 自定义输入框回写：configure 直接给 widget.value 赋值，不走 setWidgetValue ⇒
+      //    mkText / mkNumber 的输入框停在 onNodeCreated 时的默认值，界面与真实值错位
+      //    （表现为「文件名前缀切换工作流后失效」，实际只是显示没跟上）。
+      //    立即同步一次，rAF 再同步一次兜住回填晚于 onConfigure 的还原路径。
+      const syncInputs = () => {
+        for (const w of (node.widgets || [])) {
+          try { w._jmsSyncInput?.(); } catch (e) { /* 忽略单个控件 */ }
+        }
+      };
+      syncInputs();
       node._jmsDropStaleInputs?.();
       // 恢复工作流里保存的「分类」；非视频分类顺手把遗留的视频容器置「不保存视频」
       // （旧工作流可能在「图像」分类下留着 MP4 ⇒ 多图批次会被擅自合成视频）
       node._jmsSyncTab?.(node.properties?.jms_tab);
       if (node._jmsRefresh) requestAnimationFrame(() => {
+        syncInputs();
         node._jmsDropStaleInputs?.();
         node._jmsSyncTab?.(node.properties?.jms_tab);
         node._jmsRefresh();

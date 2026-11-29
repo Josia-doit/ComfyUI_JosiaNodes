@@ -1575,6 +1575,7 @@ app.registerExtension({
             name: "LoRA堆叠 · 预览图显示尺寸",
             // 🔴 category 末段是 buildTree 唯一树键：同一末段后者覆盖前者（BigPreviewSize 会被吞掉）。
             //    父级统一为「LoRA堆叠节点设置」满足「合并成一个分类」诉求，末段各用不同值避免覆盖。
+            sortOrder: 37.2,
             category: ["⚡️JosiaNodes", "LoRA堆叠节点设置", "预览图尺寸"],
             type: (name, setValue, value) => {
                 injectCSS();
@@ -1625,6 +1626,7 @@ app.registerExtension({
         {
             id: "JosiaNodes.LoraTrigger.Manage",
             name: "LoRA堆叠 · 触发词配置管理",
+            sortOrder: 37.1,
             category: ["⚡️JosiaNodes", "LoRA堆叠节点设置", "配置管理"],
             type: () => {
                 injectCSS();

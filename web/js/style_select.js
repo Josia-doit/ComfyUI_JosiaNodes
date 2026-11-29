@@ -26,6 +26,27 @@ const POP_INFO_W = 480;       // 右侧文本区宽度（收窄让浮窗紧凑�
 const OLD_DEFAULT_W = 757;    // 上一版默认节点宽度（4 列基础宽再 +1/3），用于识别未自定义加宽/仍过宽的节点
 const GRID_MAX_H = 800;       // 预览网格高度上限(px)：仅用于 1.0 经典路径；远高于正常尺寸，不影响自由缩放
 
+// ---------------- 按钮线性图标 ----------------
+// 纯描边、无填色：圆角矩形按钮内只放同色线条图形；关闭态仅把线条变灰。
+const FLOAT_POP_ICON =
+  '<svg viewBox="0 0 24 24" aria-hidden="true" style="width:20px;height:20px;display:block;">' +
+    '<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+      '<rect x="3.2" y="3.2" width="12.6" height="12.6" rx="2.4" opacity=".62"/>' +
+      '<rect x="8.6" y="8.2" width="12.2" height="12.2" rx="2.4"/>' +
+      '<path d="M11.4 12.2h6.4M11.4 15.2h4.3"/>' +
+    '</g>' +
+  '</svg>';
+/* 回收站：提手 + 圆角桶盖 + 梯形桶身 + 三道竖线，全部纯描边 */
+const TRASH_ICON =
+  '<svg viewBox="0 0 24 24" aria-hidden="true" style="width:20px;height:20px;display:block;">' +
+    '<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="M9 5V4.3a1.7 1.7 0 0 1 1.7-1.7h2.6a1.7 1.7 0 0 1 1.7 1.7V5"/>' +
+      '<rect x="3.3" y="5" width="17.4" height="3.1" rx="1.5"/>' +
+      '<path d="M5.2 9h13.6l-.9 10.9a1.8 1.8 0 0 1-1.8 1.7H7.9a1.8 1.8 0 0 1-1.8-1.7L5.2 9Z"/>' +
+      '<path d="M9.2 11.6l.4 7M12 11.6v7M14.8 11.6l-.4 7"/>' +
+    '</g>' +
+  '</svg>';
+
 // ---------------- Node 2.0(Vue) 检测 ----------------
 // 仅以官方内部标志 LiteGraph.vueNodesMode 为唯一判据（严格 === true）；取不到时返回 false。
 // 默认 false ⇒ 走 1.0 经典路径，保证经典界面行为与上一版完全一致、绝不被误伤。
@@ -218,7 +239,13 @@ app.registerExtension({
         }
       } catch (e) { /* 忽略 */ }
 
-      const state = { theme: "", styles: [], selected: [], multi: false };
+      // 悬停浮窗开关：存 node.properties，随工作流保存；未配置过一律视为开启
+      if (!node.properties) node.properties = {};
+      if (node.properties.josiaHoverPopup === undefined) node.properties.josiaHoverPopup = true;
+      const state = {
+        theme: "", styles: [], selected: [], multi: false,
+        hover: node.properties.josiaHoverPopup !== false,
+      };
       let tileSize = TILE_MIN;
       let applying = false;
       let isDragging = false;       // 拖拽进行中：隐藏悬浮窗、拦截 click 误选中
@@ -357,7 +384,8 @@ app.registerExtension({
 
       const ICON_CSS =
         "flex:0 0 auto;width:36px;height:34px;border-radius:8px;cursor:pointer;" +
-        "border:1px solid #34343e;background:#1b1b22;font-size:15px;box-sizing:border-box;";
+        "border:1px solid #34343e;background:#1b1b22;font-size:15px;box-sizing:border-box;" +
+        "padding:0;display:flex;align-items:center;justify-content:center;color:#e8e8ee;";
 
       const multiToggle = document.createElement("button");
       multiToggle.textContent = "多选";
@@ -377,7 +405,7 @@ app.registerExtension({
       });
 
       const trashBtn = document.createElement("button");
-      trashBtn.textContent = "🗑";
+      trashBtn.innerHTML = TRASH_ICON;
       trashBtn.title = "清除选择：一键清空当前所有已选中的风格（未选中任何风格时呈灰色不可点）。";
       trashBtn.disabled = true;
       trashBtn.style.cssText = ICON_CSS + "opacity:.4;cursor:not-allowed;";
@@ -386,6 +414,28 @@ app.registerExtension({
         state.selected = [];
         pushSelected(node, state.selected);
         refreshAllSel();
+      });
+
+      // 悬停浮窗开关（无文字）：默认开启，关闭后按钮变灰且缩略图不再弹大图浮窗
+      const hoverToggleBtn = document.createElement("button");
+      hoverToggleBtn.type = "button";
+      hoverToggleBtn.innerHTML = FLOAT_POP_ICON;
+      hoverToggleBtn.style.cssText = ICON_CSS;
+      hoverToggleBtn.setAttribute("aria-pressed", String(state.hover));
+      function syncHoverToggle() {
+        hoverToggleBtn.style.color = state.hover ? "#e8e8ee" : "#6b7280";
+        hoverToggleBtn.style.borderColor = state.hover ? "#34343e" : "#2a2a30";
+        hoverToggleBtn.setAttribute("aria-pressed", String(state.hover));
+        hoverToggleBtn.title = state.hover
+          ? "缩略图悬浮预览：当前开启。点击关闭后，鼠标指向缩略图不再弹出大图浮窗。"
+          : "缩略图悬浮预览：当前关闭。点击重新开启悬停大图浮窗。";
+      }
+      syncHoverToggle();
+      hoverToggleBtn.addEventListener("click", () => {
+        state.hover = !state.hover;
+        node.properties.josiaHoverPopup = state.hover;
+        syncHoverToggle();
+        if (!state.hover) hideHover();
       });
 
       const browserBtn = document.createElement("button");
@@ -398,7 +448,7 @@ app.registerExtension({
         }
       });
 
-      searchRow.append(searchWrap, multiToggle, trashBtn, browserBtn);
+      searchRow.append(searchWrap, multiToggle, trashBtn, hoverToggleBtn, browserBtn);
 
       // ---------------- 5) 预览容器 ----------------
       const grid = document.createElement("div");
@@ -718,9 +768,11 @@ app.registerExtension({
 
         let hoverTimer = null;
         tile.addEventListener("mouseenter", () => {
-          if (isDragging) return;   // 拖拽中不弹悬浮窗
+          if (isDragging || !state.hover) return;   // 拖拽中 / 浮窗关闭时不弹悬浮窗
           const entry = Object.assign({}, style, { _theme: state.theme });
-          hoverTimer = setTimeout(() => { if (!isDragging) showHover(entry, tile); }, HOVER_DELAY);
+          hoverTimer = setTimeout(() => {
+            if (!isDragging && state.hover) showHover(entry, tile);
+          }, HOVER_DELAY);
         });
         tile.addEventListener("mouseleave", () => {
           if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; }
@@ -887,6 +939,10 @@ app.registerExtension({
         applyFormatFromWidget();
         state.selected = readSelected(node);
         state.multi = readMulti(node);
+        // 工作流配置注入后再同步一次浮窗开关（node.properties 由 LiteGraph 还原）
+        state.hover = node.properties?.josiaHoverPopup !== false;
+        syncHoverToggle();
+        if (!state.hover) hideHover();
         const saved = themeW?.value || THEME_NONE;
         if (saved && saved !== THEME_NONE) {
           ensureThemeOption(saved);

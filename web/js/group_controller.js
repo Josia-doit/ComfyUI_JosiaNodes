@@ -310,8 +310,13 @@ function gcTextW(ctx, text, fontPx, bold) {
 // 悬浮 UI 设置面板（齿轮按钮打开，标题可拖动，三项滑块实时生效）
 // ─────────────────────────────────────────────
 let _gcPanel = null; // { el, sliders: Map<id, {input, val}> }
+let _gcPanelOutside = null; // document capture 监听：点击面板外关闭
 
 function gcPanelClose() {
+  if (_gcPanelOutside) {
+    document.removeEventListener("pointerdown", _gcPanelOutside, true);
+    _gcPanelOutside = null;
+  }
   if (!_gcPanel) return;
   _gcPanel.el.remove();
   _gcPanel = null;
@@ -429,8 +434,22 @@ function gcOpenUiPanel(clientX, clientY) {
   el.style.left = px + "px";
   el.style.top = py + "px";
   _gcPanel = { el, sliders };
+  // 点击面板外任意区域关闭。capture 阶段挂：GEAR 是 canvas 绘制，点击齿轮时
+  // 这里先关旧面板，随后画布的 pointerdown 走 gcGearHit 再开新面板，顺序无冲突。
+  _gcPanelOutside = (ev) => {
+    if (!_gcPanel) return;
+    if (_gcPanel.el.contains(ev.target)) return;
+    gcPanelClose();
+  };
+  document.addEventListener("pointerdown", _gcPanelOutside, true);
 }
 
+// lucide settings 风格描边齿轮（24x24 viewBox 路径），用于节点上的设置按钮。
+// 路径与媒体中枢的 SVG 齿轮保持一致：8 齿 + 中心圆，描边不填充。
+const GC_GEAR_PATH = new Path2D(
+  "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
+);
+const GC_GEAR_CIRCLE = new Path2D("M12 12m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0");
 // 首行末尾的圆角正方形齿轮按钮：绘制并写入节点的 hit 区域（本地坐标）
 const GC_GEAR = 24; // 齿轮按钮边长（正方形）
 function drawGearBtn(node, ctx, x, y) {
@@ -442,11 +461,17 @@ function drawGearBtn(node, ctx, x, y) {
   drawRoundRect(ctx, x, y, GC_GEAR, GC_GEAR, 5);
   ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = "#ccc";
-  ctx.font = `${Math.round(GC_GEAR * 0.62)}px sans-serif`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText("⚙", x + GC_GEAR / 2, y + GC_GEAR / 2 + 0.5);
+  // 齿轮图标：缩放 24x24 路径到按钮内（留 4px 边距），描边风格。
+  const icon = GC_GEAR - 8;
+  const scale = icon / 24;
+  ctx.translate(x + 4, y + 4);
+  ctx.scale(scale, scale);
+  ctx.strokeStyle = "#c8d0da";
+  ctx.lineWidth = 1.5 / scale; // 抵消缩放，视觉描边约 1.5px（细线齿轮）
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.stroke(GC_GEAR_PATH);
+  ctx.stroke(GC_GEAR_CIRCLE);
   ctx.restore();
   node._hitGear = { x, y, w: GC_GEAR, h: GC_GEAR };
 }
@@ -1670,23 +1695,13 @@ function _showOptionalGroupMenu(node, slotIndex, e) {
 app.registerExtension({
   name: "JosiaGroupController",  // 扩展名称
 
-  // 设置面板：编组控制（三项共用 GC_SETTING_DEFS，0=当前尺寸）
+  // 三项滑块的唯一入口是节点上的齿轮面板；设置面板不再显示「编组控制」分区。
+  // 仍注册为 hidden 设置，保留原有持久化键与读取链路，节点面板改动继续生效。
   settings: GC_SETTING_DEFS.map((d) => ({
     id: d.id,
     name: d.name,
-    type: "slider",
+    type: "hidden",
     defaultValue: d.def,
-    tooltip:
-      d.id === SET_FONT_SIZE
-        ? "编组行的三类文字：组名 / 组内节点数 / 已跳过·已启用·部分跳过。" +
-          "默认 0 = 当前字号；调到 150 时为当前的 2.5 倍。其它文字不受影响。"
-        : d.id === SET_BTN_HEIGHT
-        ? "编组开关按钮的高度，行高随之联动。默认 0 = 当前高度（22px）；" +
-          "调到 150 时为当前的 2.5 倍。解决画布缩小后开关不好点/看不清的问题。"
-        : "编组开关按钮的宽度。默认 0 = 当前宽度（多组/单组 72、分组 64）；" +
-          "可缩 20px、最多加 50px。字号撑大后按钮会按文字实测宽度自动变宽，不受此上限约束。",
-    category: ["⚡️JosiaNodes", "编组控制", d.id.split(".").pop()],
-    attrs: { min: d.min, max: d.max, step: d.step },
     onChange: () => refreshGroupCtrlNodes(),
   })),
   init() {

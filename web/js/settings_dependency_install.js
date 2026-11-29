@@ -337,6 +337,8 @@ app.registerExtension({
       //    前端 buildTree()（treeUtil.ts）会把该一级节点标成 leaf，useSettingUI() 随即
       //    把它当「悬浮设置」整体并入合成的 "Other" 节点 ⇒ ⚡️JosiaNodes 从自定义分类里消失。
       category: ["⚡️JosiaNodes", "依赖安装"],
+      // 其余功能区均设正数 sortOrder；本项保持 0，永远排在最下面
+      sortOrder: 0,
       // 函数型 type：返回自定义 HTMLElement（E 盘实测前端版本的 custom widget 写法）
       type: (name, setValue, value, attrs) => {
         injectPanelStyle();

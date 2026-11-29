@@ -72,8 +72,7 @@ app.registerExtension({
       // 🔴 category 必须 ≥2 段（末段仅作树键）：单段 category 会让整个 ⚡️JosiaNodes
       //    分类从设置面板消失（buildTree 把一级节点标 leaf → 被并入合成 "Other"）。
       category: ["⚡️JosiaNodes", "关于"],
-      // 高 sortOrder ⇒ 本分组排在该设置页最上方（其余分组默认 0，按拼音序排在后）
-      sortOrder: 100,
+      // 默认 0：排在四个功能区之后、依赖安装之前
       defaultValue: "",
       type: () => {
         injectBlockStyle();
