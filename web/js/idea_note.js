@@ -1961,10 +1961,16 @@ function createBody(node) {
     blocksLayer.addEventListener("keydown", onSaveKey);
     gear.addEventListener("click", (e) => { e.stopPropagation(); openSettings(node, gear.getBoundingClientRect()); });
     edit.addEventListener("click", (e) => { e.stopPropagation(); activateNode(node); enterEdit(node); });
-    const widget = node.addDOMWidget("jn_note", "jn_note_view", root, {
+    // ComfyUI 1.59.x：右侧属性面板把面板宽度写进共享 widget.width，画布 DOM widget 跟着被挤。
+    // 守卫吞掉面板写入，宽度恒回节点宽（与未选中时的官方行为一致）。
+    const guardDomW = (x) => {
+      try { Object.defineProperty(x, "width", { get: () => node.size[0], set() {}, configurable: true, enumerable: true }); } catch (e) {}
+      return x;
+    };
+    const widget = guardDomW(node.addDOMWidget("jn_note", "jn_note_view", root, {
         serialize: false, hideOnZoom: false, getMinHeight: () => 0,
         surfaces: { canvas: "shown", vueNode: "shown", panel: "never" },
-    });
+    }), node);
     if (widget?.visibility?.surfaces) {
         widget.visibility.surfaces.canvas = "shown";
         widget.visibility.surfaces.vueNode = "shown";

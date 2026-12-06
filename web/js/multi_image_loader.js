@@ -336,7 +336,13 @@ async function initNode(node) {
 
     let imageItems = [];
 
-    const galleryWidget = node.addDOMWidget("gallery", "html_gallery", container, {
+    // ComfyUI 1.59.x：右侧属性面板把面板宽度写进共享 widget.width，画布 DOM widget 跟着被挤。
+    // 守卫吞掉面板写入，宽度恒回节点宽（与未选中时的官方行为一致）。
+    const guardDomW = (x) => {
+      try { Object.defineProperty(x, "width", { get: () => node.size[0], set() {}, configurable: true, enumerable: true }); } catch (e) {}
+      return x;
+    };
+    const galleryWidget = guardDomW(node.addDOMWidget("gallery", "html_gallery", container, {
         serialize: false,
         getValue() { return JSON.stringify(imageItems.map(i => i.path)); },
         setValue(v) {
@@ -347,7 +353,7 @@ async function initNode(node) {
                 } catch(e) {}
             }
         },
-    });
+    }), node);
 
     // ═══ v6.2: 绝对路径去重 — 记录已载入图片的原始绝对路径 ═══
     const loadedAbsPaths = new Set();  // 存储已载入图片的绝对路径（用于去重）

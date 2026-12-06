@@ -37,8 +37,8 @@ const CORNER_STROKE = `fill="none" stroke="currentColor" stroke-width="1.8" stro
 /* 适应视图：四角取景线 + 严格居中（中心 12,12）的空心矩形 */
 const FIT_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><g ${CORNER_STROKE}>${FIT_CORNERS}</g><rect x="8" y="8" width="8" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>`;
 /* 节点对齐入口 = 同一组取景四角 + 底对齐图形（两根不等高竖块 + 底部横条）。
-   弹出面板图标为 Photoshop 实心风：一根粗轴线 + 两块粗矩形。 */
-const ALIGN_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><g ${CORNER_STROKE}>${FIT_CORNERS}</g><rect x="6.2" y="5.8" width="2.8" height="8.4" rx="0.7" fill="currentColor"/><rect x="14.6" y="8.2" width="2.8" height="6" rx="0.7" fill="currentColor"/><rect x="5.4" y="15.2" width="13.2" height="2.8" rx="1.1" fill="currentColor"/></svg>`;
+   内部两块比弹出面板的下对齐图略收一点：间距近、块稍宽，整体仍以 x=12 居中。 */
+const ALIGN_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><g ${CORNER_STROKE}>${FIT_CORNERS}</g><rect x="7.8" y="5.8" width="3.2" height="8.4" rx="0.7" fill="currentColor"/><rect x="13" y="8.2" width="3.2" height="6" rx="0.7" fill="currentColor"/><rect x="5.4" y="15.2" width="13.2" height="2.8" rx="1.1" fill="currentColor"/></svg>`;
 /* 水平居中：轴线 + 上（短）/下（长）两块均加长的矩形，左右都严格以 x=12 居中。
    垂直居中直接把同一组图形旋转 90°，保证两者互为旋转关系。 */
 const CENTER_GLYPH = `<rect x="10.7" y="2.2" width="2.6" height="19.6" rx="1.1" fill="currentColor"/><rect x="7.5" y="4.8" width="9" height="5.2" rx="0.7" fill="currentColor"/><rect x="5" y="12" width="14" height="5.2" rx="0.7" fill="currentColor"/>`;

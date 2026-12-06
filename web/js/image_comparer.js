@@ -525,7 +525,13 @@ class JosiaImageComparerNode {
         }, { passive: false });
 
         // serialize:false —— 纯 UI 状态不进工作流 JSON（图像对比的输出才是真正的数据）
-        const domWidget = node.addDOMWidget("comparer_ui", "JOSIA_COMPARER_UI", root, { serialize: false });
+        // ComfyUI 1.59.x：右侧属性面板把面板宽度写进共享 widget.width，画布 DOM widget 跟着被挤。
+        // 守卫吞掉面板写入，宽度恒回节点宽（与未选中时的官方行为一致）。
+        const guardDomW = (x) => {
+          try { Object.defineProperty(x, "width", { get: () => node.size[0], set() {}, configurable: true, enumerable: true }); } catch (e) {}
+          return x;
+        };
+        const domWidget = guardDomW(node.addDOMWidget("comparer_ui", "JOSIA_COMPARER_UI", root, { serialize: false }), node);
         domWidget.computeSize = () => [Math.max(0, node.size[0] - 24), CMP_ROW_H + 6];
 
         // 保存引用，供加载工作流 / setProperty 时同步胶囊高亮

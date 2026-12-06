@@ -864,7 +864,13 @@ app.registerExtension({
       // ---------------------------------------------------------------------
       // 挂载 DOM 控件 + 初始尺寸
       // ---------------------------------------------------------------------
-      const widget = node.addDOMWidget("style_ui", "style_select_ui", root, { serialize: false });
+      // ComfyUI 1.59.x：右侧属性面板把面板宽度写进共享 widget.width，画布 DOM widget 跟着被挤。
+      // 守卫吞掉面板写入，宽度恒回节点宽（与未选中时的官方行为一致）。
+      const guardDomW = (x) => {
+        try { Object.defineProperty(x, "width", { get: () => node.size[0], set() {}, configurable: true, enumerable: true }); } catch (e) {}
+        return x;
+      };
+      const widget = guardDomW(node.addDOMWidget("style_ui", "style_select_ui", root, { serialize: false }), node);
       // computeSize 返回「固定最小值」contentH（在 applyLayout 中按 控件区+网格最小高度 算出，与节点实际高度解耦）。
       // 这样拖拽缩小时不会被 clamp 回弹（只增高不缩小）；节点多余高度由 grid 的 overflow 自然填充（root 为 overflow:visible）。
       widget.computeSize = (w) => [w, Math.max(0, contentH)];

@@ -231,7 +231,7 @@ const SINGLE_H     = PAD_Y + DROPDOWN_H + 6 + ROW_H + PAD_Y; // 单组节点默�
 const RECOMPUTE_INTERVAL = 300; // 编组节点重新计算节流时间（ms）
 
 // ─────────────────────────────────────────────
-// 编组控制 UI 尺寸（总设置面板 / 悬浮面板共用，默认 0 = 当前尺寸）
+// 编组控制 UI 尺寸：每个节点独立设置，存在 node.properties.gcUi，随工作流保存。
 //   字号    0~150：0=当前 px，150 → 2.5 倍
 //   开关高度 0~150：0=当前 BTN_H 22px，150 → 2.5 倍；行高由它派生
 //   开关宽度 -20~+50：0=当前按钮宽（多组/单组 72、分组 64），可缩 20 / 放 50
@@ -244,14 +244,16 @@ const GC_FONT_MAX     = 150;
 const GC_HEIGHT_MAX   = 150;
 const GC_WIDTH_MIN    = -20;
 const GC_WIDTH_MAX    = 50;
+const GC_UI_PROP      = "gcUi";
 
-// 三项设置的默认值（总设置 + 悬浮面板共享同一份定义，避免两处漂移）
+// 三项设置的默认值（面板与绘制共用同一份定义，避免两处漂移）
 const GC_SETTING_DEFS = [
-  { id: SET_FONT_SIZE,  name: "编组行字号",   min: 0,        max: GC_FONT_MAX,   step: 1, def: 0 },
-  { id: SET_BTN_HEIGHT, name: "编组开关高度", min: 0,        max: GC_HEIGHT_MAX, step: 1, def: 0 },
-  { id: SET_BTN_WIDTH,  name: "编组开关宽度", min: GC_WIDTH_MIN, max: GC_WIDTH_MAX, step: 1, def: 0 },
+  { id: SET_FONT_SIZE,  name: "编组行字号",   min: 0,        max: GC_FONT_MAX,   step: 1, def: 0, key: "font" },
+  { id: SET_BTN_HEIGHT, name: "编组开关高度", min: 0,        max: GC_HEIGHT_MAX, step: 1, def: 0, key: "h" },
+  { id: SET_BTN_WIDTH,  name: "编组开关宽度", min: GC_WIDTH_MIN, max: GC_WIDTH_MAX, step: 1, def: 0, key: "w" },
 ];
 
+// 旧版全局设置：只用于老工作流首次加载时迁移一次，之后一律以节点属性为准。
 function gcReadSetting(id) {
   try {
     if (app.ui?.settings?.getSettingValue) return app.ui.settings.getSettingValue(id);
@@ -261,41 +263,87 @@ function gcReadSetting(id) {
   } catch (_) {}
   return undefined;
 }
-function gcWriteSetting(id, value) {
-  try {
-    if (app.ui?.settings?.setSettingValue) return app.ui.settings.setSettingValue(id, value);
-    if (app.extensionManager?.settings?.setSettingValue) return app.extensionManager.settings.setSettingValue(id, value);
-    if (app.settings?.setSettingValue) return app.settings.setSettingValue(id, value);
-    if (app.settings?.set) return app.settings.set(id, value);
-  } catch (_) {}
+
+// 读取（并按需初始化）单个节点自身的尺寸参数。
+function gcUiOf(node) {
+  if (!node) return { font: 0, h: 0, w: 0 };
+  if (!node.properties) node.properties = {};
+  let p = node.properties[GC_UI_PROP];
+  if (!p || typeof p !== "object" || Array.isArray(p)) {
+    p = {};
+    node.properties[GC_UI_PROP] = p;
+  }
+  for (const def of GC_SETTING_DEFS) {
+    const v = Number(p[def.key]);
+    p[def.key] = Number.isFinite(v)
+      ? Math.max(def.min, Math.min(def.max, v))
+      : def.def;
+  }
+  return p;
 }
-function gcScale(id, min, max) {
-  const v = Number(gcReadSetting(id));
+function gcUiSet(node, id, value) {
+  const def = GC_SETTING_DEFS.find((d) => d.id === id);
+  if (!def || !node) return;
+  const v = Number(value);
+  gcUiOf(node)[def.key] = Number.isFinite(v)
+    ? Math.max(def.min, Math.min(def.max, v))
+    : def.def;
+}
+function gcUiReset(node) {
+  if (!node) return;
+  if (!node.properties) node.properties = {};
+  node.properties[GC_UI_PROP] = {};
+  gcUiOf(node);
+}
+// 老工作流首次加载：把旧全局值搬进该节点，避免升级后尺寸突变。
+// force=true 用于 configure 包装：工作流 JSON 里没有 gcUi 时覆盖 onAdded 生成的默认值。
+function gcUiMigrate(node, force) {
+  if (!node?.properties) return;
+  if (!force && Object.prototype.hasOwnProperty.call(node.properties, GC_UI_PROP)) return;
+  for (const def of GC_SETTING_DEFS) {
+    const v = Number(gcReadSetting(def.id));
+    gcUiSet(node, def.id, Number.isFinite(v) ? v : def.def);
+  }
+}
+// 每个节点类型装一次：区分「老工作流没存过节点级参数」与「新建节点默认 0」。
+function installGcUiMigration(nodeType) {
+  const orig = nodeType.prototype.configure;
+  nodeType.prototype.configure = function (info, ...rest) {
+    const src = info?.properties;
+    const had = !!src && Object.prototype.hasOwnProperty.call(src, GC_UI_PROP);
+    const out = orig?.call(this, info, ...rest);
+    if (!had) gcUiMigrate(this, true);
+    return out;
+  };
+}
+function gcScale(node, id, min, max) {
+  const def = GC_SETTING_DEFS.find((d) => d.id === id);
+  const v = Number(gcUiOf(node)[def?.key]);
   return Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : 0;
 }
 // 字号：仅编组相关文字使用（组名 / 节点数 / 跳过·启用），base=当前 px，150 → 2.5 倍
-function gcFont(base) {
-  const s = gcScale(SET_FONT_SIZE, 0, GC_FONT_MAX);
+function gcFont(node, base) {
+  const s = gcScale(node, SET_FONT_SIZE, 0, GC_FONT_MAX);
   return s === 0 ? base : Math.max(base, Math.round(base * (1 + s / 100)));
 }
 // 开关高度：base=当前按钮高 22px，150 → 2.5 倍
-function gcBtnH(base) {
-  const s = gcScale(SET_BTN_HEIGHT, 0, GC_HEIGHT_MAX);
+function gcBtnH(node, base) {
+  const s = gcScale(node, SET_BTN_HEIGHT, 0, GC_HEIGHT_MAX);
   return s === 0 ? base : Math.max(base, Math.round(base * (1 + s / 100)));
 }
 // 开关宽度：base=当前按钮宽，正负增量像素；返回 max(最小 24px, base+增量)
-function gcBtnW(base) {
-  const d = gcScale(SET_BTN_WIDTH, GC_WIDTH_MIN, GC_WIDTH_MAX);
+function gcBtnW(node, base) {
+  const d = gcScale(node, SET_BTN_WIDTH, GC_WIDTH_MIN, GC_WIDTH_MAX);
   return Math.max(24, base + d);
 }
 // 行高 = 开关高度 + 原有上下留白（ROW_H - BTN_H = 10，G_ROW_H - G_BTN_H = 12）
-function mRowH() { return gcBtnH(BTN_H) + (ROW_H - BTN_H); }
-function mBtnH() { return gcBtnH(BTN_H); }
-function mBtnW() { return gcBtnW(BTN_W); }
-function gRowH() { return gcBtnH(G_BTN_H) + (G_ROW_H - G_BTN_H); }
-function gBtnH() { return gcBtnH(G_BTN_H); }
-function gBtnW() { return gcBtnW(G_BTN_W); }
-function singleH() { return PAD_Y + DROPDOWN_H + 6 + mRowH() + PAD_Y; }
+function mRowH(node) { return gcBtnH(node, BTN_H) + (ROW_H - BTN_H); }
+function mBtnH(node) { return gcBtnH(node, BTN_H); }
+function mBtnW(node) { return gcBtnW(node, BTN_W); }
+function gRowH(node) { return gcBtnH(node, G_BTN_H) + (G_ROW_H - G_BTN_H); }
+function gBtnH(node) { return gcBtnH(node, G_BTN_H); }
+function gBtnW(node) { return gcBtnW(node, G_BTN_W); }
+function singleH(node) { return PAD_Y + DROPDOWN_H + 6 + mRowH(node) + PAD_Y; }
 
 // 文字实测宽度（带当前字号）— 用于按钮自动撑大，与绘制共用同一 ctx 字体设置
 function gcTextW(ctx, text, fontPx, bold) {
@@ -309,7 +357,7 @@ function gcTextW(ctx, text, fontPx, bold) {
 // ─────────────────────────────────────────────
 // 悬浮 UI 设置面板（齿轮按钮打开，标题可拖动，三项滑块实时生效）
 // ─────────────────────────────────────────────
-let _gcPanel = null; // { el, sliders: Map<id, {input, val}> }
+let _gcPanel = null; // { el, node, sliders: Map<id, {input, val}> }
 let _gcPanelOutside = null; // document capture 监听：点击面板外关闭
 
 function gcPanelClose() {
@@ -322,19 +370,20 @@ function gcPanelClose() {
   _gcPanel = null;
 }
 
-// 面板打开时按当前设置值刷新三个滑块的显示（与总设置面板双向同步）
+// 面板打开时按来源节点的值刷新三个滑块。
 function gcPanelSync() {
   if (!_gcPanel) return;
+  const node = _gcPanel.node;
   for (const def of GC_SETTING_DEFS) {
     const s = _gcPanel.sliders.get(def.id);
     if (!s) continue;
-    const v = gcScale(def.id, def.min, def.max);
+    const v = gcScale(node, def.id, def.min, def.max);
     if (document.activeElement !== s.input) s.input.value = String(v);
     s.val.textContent = String(v);
   }
 }
 
-function gcOpenUiPanel(clientX, clientY) {
+function gcOpenUiPanel(clientX, clientY, node) {
   gcPanelClose();
   const el = document.createElement("div");
   // 显式 pointer-events:auto：否则从模态 body 继承 none 导致看得见点不到
@@ -405,14 +454,14 @@ function gcOpenUiPanel(clientX, clientY) {
     input.min = String(def.min);
     input.max = String(def.max);
     input.step = String(def.step);
-    input.value = String(gcScale(def.id, def.min, def.max));
+    input.value = String(gcScale(node, def.id, def.min, def.max));
     input.style.cssText = "width:100%;accent-color:#1a73e8;cursor:pointer;";
     val.textContent = input.value;
     input.addEventListener("input", () => {
       const v = Number(input.value);
       val.textContent = String(v);
-      gcWriteSetting(def.id, v);
-      refreshGroupCtrlNodes();
+      gcUiSet(node, def.id, v);
+      refreshGroupCtrlNode(node);
     });
     sliders.set(def.id, { input, val });
 
@@ -424,6 +473,22 @@ function gcOpenUiPanel(clientX, clientY) {
   hint.textContent = "拖动滑块即时生效，可在画布上查看效果";
   hint.style.cssText = "color:#777;font-size:11px;text-align:center;margin-top:2px;";
   body.appendChild(hint);
+
+  const resetRow = document.createElement("div");
+  resetRow.style.cssText = "display:flex;justify-content:center;margin-top:10px;";
+  const resetBtn = document.createElement("button");
+  resetBtn.type = "button";
+  resetBtn.textContent = "恢复默认尺寸";
+  resetBtn.style.cssText =
+    "height:22px;padding:0 12px;border:1px solid #555;border-radius:4px;" +
+    "background:#333;color:#e6e6e6;font:12px sans-serif;cursor:pointer;";
+  resetBtn.addEventListener("click", () => {
+    gcUiReset(node);
+    gcPanelSync();
+    refreshGroupCtrlNode(node);
+  });
+  resetRow.appendChild(resetBtn);
+  body.appendChild(resetRow);
   el.appendChild(body);
 
   document.body.appendChild(el);
@@ -433,7 +498,7 @@ function gcOpenUiPanel(clientX, clientY) {
   const py = Math.max(4, Math.min(window.innerHeight - r.height - 4, clientY + 8));
   el.style.left = px + "px";
   el.style.top = py + "px";
-  _gcPanel = { el, sliders };
+  _gcPanel = { el, node, sliders };
   // 点击面板外任意区域关闭。capture 阶段挂：GEAR 是 canvas 绘制，点击齿轮时
   // 这里先关旧面板，随后画布的 pointerdown 走 gcGearHit 再开新面板，顺序无冲突。
   _gcPanelOutside = (ev) => {
@@ -480,20 +545,24 @@ function gcGearHit(node, mx, my, e) {
   const r = node._hitGear;
   if (!r || mx < r.x || mx > r.x + r.w || my < r.y || my > r.y + r.h) return false;
   const p = _eventClientPos(e) ?? [window.innerWidth / 2, 80];
-  gcOpenUiPanel(p[0], p[1]);
+  gcOpenUiPanel(p[0], p[1], node);
   return true;
 }
 
-// 设置变更后：重算画布上三节点尺寸并重绘
+// 单个节点尺寸变更：只重算该节点（节点间参数互不影响）。
+function refreshGroupCtrlNode(node) {
+  if (!node) return;
+  const t = node.type || node.comfyClass;
+  if (t === NODE_TYPE_M || t === NODE_NAME_M) node.size[1] = computeHeightM(getAllGroups().length, node);
+  else if (t === NODE_TYPE_G || t === NODE_NAME_G) node.size[1] = computeHeightG(node);
+  else if (t === NODE_TYPE_S || t === NODE_NAME_S) node.size[1] = singleH(node);
+  app.graph?.setDirtyCanvas?.(true, false);
+}
+
+// 全局刷新（扩展初始化 / 兼容旧设置回调）：各节点按自己的参数重算。
 function refreshGroupCtrlNodes() {
   if (!app.graph?.nodes) return;
-  for (const n of app.graph.nodes) {
-    const t = n.type || n.comfyClass;
-    if (t === NODE_TYPE_M || t === NODE_NAME_M) n.size[1] = computeHeightM(getAllGroups().length);
-    else if (t === NODE_TYPE_G || t === NODE_NAME_G) n.size[1] = computeHeightG(n);
-    else if (t === NODE_TYPE_S || t === NODE_NAME_S) n.size[1] = singleH();
-  }
-  app.graph?.setDirtyCanvas?.(true, false);
+  for (const n of app.graph.nodes) refreshGroupCtrlNode(n);
 }
 
 // ─────────────────────────────────────────────
@@ -645,8 +714,8 @@ function navigateToGroup(group) {
  * @param {number} groupCount - 编组数量
  * @returns {number} 节点高度
  */
-function computeHeightM(groupCount) {
-  const rowH = mRowH();
+function computeHeightM(groupCount, node) {
+  const rowH = mRowH(node);
   return PAD_Y + HEADER_H + ROW_GAP
        + Math.max(1, groupCount) * (rowH + ROW_GAP)
        + PAD_Y;
@@ -677,7 +746,7 @@ function ensureStateM(node) {
     node.properties.mutexMode = false;
   }
   
-  node.size             = [MIN_W, computeHeightM(0)]; // 初始尺寸
+  node.size             = [MIN_W, computeHeightM(0, node)]; // 初始尺寸
 }
 
 // ─────────────────────────────────────────────
@@ -701,7 +770,7 @@ function drawMultiNode(node, ctx) {
 
   const groups  = getAllGroups();
   const W       = node.size[0];
-  const neededH = computeHeightM(groups.length);
+  const neededH = computeHeightM(groups.length, node);
   
   // 检测分组数量变化：如果变化且单选模式开启，则自动关闭
   const currentGroupCount = groups.length;
@@ -777,7 +846,7 @@ function drawMultiNode(node, ctx) {
     ctx.font         = "italic 12px sans-serif";
     ctx.textAlign    = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("工作流中没有编组", W / 2, y + mRowH() / 2 + 4);
+    ctx.fillText("工作流中没有编组", W / 2, y + mRowH(node) / 2 + 4);
     ctx.restore();
     return;
   }
@@ -789,8 +858,8 @@ function drawMultiNode(node, ctx) {
     const mixed    = !bypassed && nodes.some((n) => n.mode === BYPASS_MODE);
     const hit      = { group, y, bypassed, mixed, btn: null };
     node._hitRows.push(hit);
-    hit.btn = _drawGroupRow(ctx, group, y, bypassed, mixed, nodes.length, W);
-    y += mRowH() + ROW_GAP;
+    hit.btn = _drawGroupRow(ctx, group, y, bypassed, mixed, nodes.length, W, node);
+    y += mRowH(node) + ROW_GAP;
   }
 }
 
@@ -831,12 +900,12 @@ function _drawHeaderBtn(node, ctx, x, y, w, h, label, color, action) {
  * @param {number} nodeCount - 编组内节点数
  * @param {number} W - 节点宽度
  */
-function _drawGroupRow(ctx, group, y, bypassed, mixed, nodeCount, W) {
-  const rowH = mRowH(), btnH = mBtnH();
+function _drawGroupRow(ctx, group, y, bypassed, mixed, nodeCount, W, node) {
+  const rowH = mRowH(node), btnH = mBtnH(node);
   const label  = bypassed ? "已跳过" : (mixed ? "部分跳过" : "已启用");
-  const fontPx = gcFont(10);
+  const fontPx = gcFont(node, 10);
   // 文字实测宽度超过设定宽度时撑大按钮（左右各留 6px）
-  const btnW = Math.max(mBtnW(), Math.ceil(gcTextW(ctx, label, fontPx, true)) + 12);
+  const btnW = Math.max(mBtnW(node), Math.ceil(gcTextW(ctx, label, fontPx, true)) + 12);
   ctx.save();
   // 行背景色（跳过/启用状态区分）
   ctx.fillStyle = bypassed ? "rgba(122,21,21,0.18)" : "rgba(255,255,255,0.04)";
@@ -885,7 +954,7 @@ function _drawGroupRow(ctx, group, y, bypassed, mixed, nodeCount, W) {
   // 绘制编组名称（截断）
   const maxTitleW = cntX - textStartX - 6;
   ctx.fillStyle    = bypassed ? "#777" : "#ddd";
-  ctx.font         = `${gcFont(13)}px sans-serif`;
+  ctx.font         = `${gcFont(node, 13)}px sans-serif`;
   ctx.textAlign    = "left";
   ctx.textBaseline = "middle";
   const title = truncateText(ctx, group.title || "未命名编组", maxTitleW);
@@ -972,7 +1041,7 @@ function handleMouseDownM(node, e, localPos) {
   }
 
   // 处理编组行点击（开关/导航）
-  const rowH = mRowH();
+  const rowH = mRowH(node);
   for (const row of node._hitRows) {
     if (my < row.y || my > row.y + rowH) continue;
     const b = row.btn;
@@ -1005,7 +1074,7 @@ function handleMouseDownM(node, e, localPos) {
       return true;
     }
     // 编组名称区域点击：导航至编组
-    if (mx < (b ? b.x : node.size[0] - PAD_X - mBtnW() - 4) - 30) {
+    if (mx < (b ? b.x : node.size[0] - PAD_X - mBtnW(node) - 4) - 30) {
       navigateToGroup(row.group);
       return true;
     }
@@ -1037,7 +1106,7 @@ function ensureStateS(node) {
   node._lastRecomputeMs = node._lastRecomputeMs ?? 0; // 最后一次重新计算时间
   node.serialize_widgets = false;        // 不序列化widgets
   node.isVirtualNode    = true;          // 标记为虚拟节点
-  node.size             = [MIN_W, singleH()]; // 固定尺寸（随 UI 尺寸设置）
+  node.size             = [MIN_W, singleH(node)]; // 固定尺寸（随该节点设置）
 }
 
 // ─────────────────────────────────────────────
@@ -1052,7 +1121,7 @@ function ensureStateS(node) {
 function drawSingleNode(node, ctx) {
   if (node.flags?.collapsed) return;
 
-  node.size[1] = singleH(); // 固定高度（随 UI 尺寸设置）
+  node.size[1] = singleH(node); // 固定高度（随该节点设置）
 
   const W        = node.size[0];
   const groups   = getAllGroups();
@@ -1138,14 +1207,14 @@ function drawSingleNode(node, ctx) {
   ctx.restore();
 
   // ── 绘制开关按钮行 ───────────────────────────
-  const rowH = mRowH(), btnH = mBtnH();
-  const fontPx = gcFont(10);
+  const rowH = mRowH(node), btnH = mBtnH(node);
+  const fontPx = gcFont(node, 10);
   // 用最长标签「部分跳过」做宽度基准，状态切换时按钮宽度不跳动
   const labelW = Math.max(
     gcTextW(ctx, "部分跳过", fontPx, true),
     gcTextW(ctx, "未选择", fontPx, true)
   );
-  const btnW = Math.max(mBtnW(), Math.ceil(labelW) + 12);
+  const btnW = Math.max(mBtnW(node), Math.ceil(labelW) + 12);
   const btnX = W - PAD_X - btnW - 4;
   const btnY = y + (rowH - btnH) / 2;
   node._hitToggleS = { x: btnX, y: btnY, w: btnW, h: btnH };
@@ -1206,7 +1275,7 @@ function drawSingleNode(node, ctx) {
     // 绘制编组名称标签（左侧）
     ctx.save();
     ctx.fillStyle    = bypassed ? "#777" : "#bbb";
-    ctx.font         = `${gcFont(12)}px sans-serif`;
+    ctx.font         = `${gcFont(node, 12)}px sans-serif`;
     ctx.textAlign    = "left";
     ctx.textBaseline = "middle";
     ctx.fillText(
@@ -1317,7 +1386,7 @@ function ensureStateG(node) {
 function computeHeightG(node) {
   const slots = node.properties?.gSlots ?? [null];
   let h = G_PAD + G_HEADER_H + G_ROW_GAP;
-  for (const s of slots) h += (s == null ? G_DD_H : gRowH()) + G_ROW_GAP;
+  for (const s of slots) h += (s == null ? G_DD_H : gRowH(node)) + G_ROW_GAP;
   h += G_PAD;
   return h;
 }
@@ -1445,8 +1514,8 @@ function drawGroupNode(node, ctx) {
       const mixed    = !bypassed && gNodes.some((n) => n.mode === BYPASS_MODE);
       const hit = { kind: "row", i, y, bypassed, mixed, key, btn: null };
       node._gRows.push(hit);
-      hit.btn = _drawOptRow(ctx, group, y, bypassed, mixed, gNodes.length, W, i);
-      y += gRowH() + G_ROW_GAP;
+      hit.btn = _drawOptRow(ctx, group, y, bypassed, mixed, gNodes.length, W, i, node);
+      y += gRowH(node) + G_ROW_GAP;
     }
   }
 }
@@ -1493,11 +1562,11 @@ function _drawPendingDropdown(ctx, x, y, w, h) {
   ctx.restore();
 }
 
-function _drawOptRow(ctx, group, y, bypassed, mixed, nodeCount, W) {
-  const rowH = gRowH(), btnH = gBtnH();
+function _drawOptRow(ctx, group, y, bypassed, mixed, nodeCount, W, node) {
+  const rowH = gRowH(node), btnH = gBtnH(node);
   const label  = bypassed ? "已跳过" : (mixed ? "部分跳过" : "已启用");
-  const fontPx = gcFont(10);
-  const btnW = Math.max(gBtnW(), Math.ceil(gcTextW(ctx, label, fontPx, true)) + 12);
+  const fontPx = gcFont(node, 10);
+  const btnW = Math.max(gBtnW(node), Math.ceil(gcTextW(ctx, label, fontPx, true)) + 12);
   ctx.save();
   ctx.fillStyle = bypassed ? "rgba(122,21,21,0.18)" : "rgba(255,255,255,0.04)";
   ctx.beginPath(); drawRoundRect(ctx, G_PAD, y + 1, W - G_PAD * 2, rowH - 2, 4); ctx.fill();
@@ -1521,7 +1590,7 @@ function _drawOptRow(ctx, group, y, bypassed, mixed, nodeCount, W) {
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
   ctx.fillText(String(nodeCount), cntX + 12, btnY + btnH / 2);
   const maxTitleW = cntX - textStartX - 6;
-  ctx.fillStyle = bypassed ? "#777" : "#ddd"; ctx.font = `${gcFont(13)}px sans-serif`;
+  ctx.fillStyle = bypassed ? "#777" : "#ddd"; ctx.font = `${gcFont(node, 13)}px sans-serif`;
   ctx.textAlign = "left"; ctx.textBaseline = "middle";
   ctx.fillText(truncateText(ctx, group?.title || "未命名编组", maxTitleW), textStartX, y + rowH / 2);
   ctx.restore();
@@ -1564,7 +1633,7 @@ function handleMouseDownG(node, e, localPos) {
   }
 
   for (const row of node._gRows) {
-    if (my < row.y || my > row.y + (row.kind === "dd" ? G_DD_H : gRowH())) continue;
+    if (my < row.y || my > row.y + (row.kind === "dd" ? G_DD_H : gRowH(node))) continue;
     if (row.kind === "dd") {
       _showOptionalGroupMenu(node, row.i, e); return true;
     }
@@ -1572,7 +1641,7 @@ function handleMouseDownG(node, e, localPos) {
     if (b && mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
       _toggleOptGroup(node, row.key); return true;
     }
-    if (mx < (b ? b.x : W - G_PAD - gBtnW() - 4) - 30) {
+    if (mx < (b ? b.x : W - G_PAD - gBtnW(node) - 4) - 30) {
       _showOptionalGroupMenu(node, row.i, e); return true;
     }
   }
@@ -1720,10 +1789,12 @@ app.registerExtension({
     // JosiaGroupControllerM — 多组控制节点扩展
     // ════════════════════════════════════════
     if (nodeData.name === NODE_NAME_M) {
+      installGcUiMigration(nodeType);
 
       // 扩展onAdded：初始化状态
       const origOnAddedM = nodeType.prototype.onAdded;
       nodeType.prototype.onAdded = function (graph) {
+        gcUiOf(this);
         ensureStateM(this);
         origOnAddedM?.call(this, graph);
       };
@@ -1731,7 +1802,7 @@ app.registerExtension({
       // 扩展computeSize：动态计算节点高度
       nodeType.prototype.computeSize = function () {
         ensureStateM(this);
-        return [MIN_W, computeHeightM(getAllGroups().length)];
+        return [MIN_W, computeHeightM(getAllGroups().length, this)];
       };
 
       // 扩展onDrawForeground：自定义绘制
@@ -1781,10 +1852,12 @@ app.registerExtension({
     // JosiaGroupControllerS — 单组控制节点扩展
     // ════════════════════════════════════════
     if (nodeData.name === NODE_NAME_S) {
+      installGcUiMigration(nodeType);
 
       // 扩展onAdded：初始化状态
       const origOnAddedS = nodeType.prototype.onAdded;
       nodeType.prototype.onAdded = function (graph) {
+        gcUiOf(this);
         ensureStateS(this);
         origOnAddedS?.call(this, graph);
       };
@@ -1792,7 +1865,7 @@ app.registerExtension({
       // 扩展computeSize：固定节点高度（随 UI 尺寸设置）
       nodeType.prototype.computeSize = function () {
         ensureStateS(this);
-        return [MIN_W, singleH()];
+        return [MIN_W, singleH(this)];
       };
 
       // 扩展onDrawForeground：自定义绘制
@@ -1840,9 +1913,11 @@ app.registerExtension({
     // JosiaGroupControllerG — 分组控制节点扩展
     // ════════════════════════════════════════
     if (nodeData.name === NODE_NAME_G) {
+      installGcUiMigration(nodeType);
 
       const origOnAddedG = nodeType.prototype.onAdded;
       nodeType.prototype.onAdded = function (graph) {
+        gcUiOf(this);
         ensureStateG(this);
         origOnAddedG?.call(this, graph);
       };
@@ -1879,13 +1954,13 @@ app.registerExtension({
     requestAnimationFrame(() => {
       if (isM) {
         ensureStateM(node);
-        node.size[1] = computeHeightM(getAllGroups().length);
+        node.size[1] = computeHeightM(getAllGroups().length, node);
       } else if (isG) {
         ensureStateG(node);
         node.size[1] = computeHeightG(node);
       } else {
         ensureStateS(node);
-        node.size[1] = singleH();
+        node.size[1] = singleH(node);
       }
       app.graph?.setDirtyCanvas?.(true, false);
     });

@@ -44,6 +44,25 @@ const AUDIO_LOSSLESS = new Set(["FLAC", "WAV"]);   // 无损音频 → 音质灰
 // 与后端 ALWAYS_LOSSLESS 保持一致（去掉 ⭐ 前缀后的显示名）。
 const ALWAYS_LOSSLESS = new Set(["PNG", "TIFF", "BMP", "TGA", "PPM", "PBM", "ICO", "DDS", "PCX"]);
 
+/**
+ * 规避 ComfyUI 前端 BUG（1.59.15 实测）：右侧属性面板渲染节点参数时，
+ * WidgetLegacy.vue 的 draw() 会把面板内 canvas 宽度写进共享的 widget.width；
+ * 画布侧 DomWidgets.vue 又用 widget.width ?? node.width 计算 DOM widget 尺寸。
+ * 两者共用同一个 widget 实例 ⇒ 选中节点或拖侧栏时，节点内 UI 被挤成面板宽度，
+ * 取消选中也不会还原。守卫吞掉面板写入，宽度始终回节点宽（官方未选中时的行为）。
+ */
+function guardDomWidgetWidth(widget, node) {
+  try {
+    Object.defineProperty(widget, "width", {
+      get() { return node.size[0]; },
+      set() {},
+      configurable: true,
+      enumerable: true,
+    });
+  } catch (e) { /* 忽略 */ }
+  return widget;
+}
+
 // 🔴 必须为空表（哥哥实测：保留的槽全部叠在节点左上角、hover 才可见、接错难删）。
 //    清空后 dropStaleInputs 会把 filename_prefix / 帧率 / 质量 的 widget 输入槽全部删除，
 //    它们只作为面板胶囊存在；类型端口（Latent / 图像 / 视频 / 音频 / VAE…）不受影响。
@@ -1363,15 +1382,22 @@ app.registerExtension({
           }, true);
         }
       } catch (e) { /* 旧内核无 pointer 事件时忽略 */ }
-      // 🔴🔴 尺寸铁律：computeSize() **绝不能返回「当前尺寸」**，必须返回固定的最小值。
-      //    前端源码（LGraphCanvas.ts 拖拽缩放分支）：
+      // 🔴 尺寸铁律：LiteGraph 拖拽缩放把 computeSize() 当**最小尺寸**硬钳：
       //      const min = node.computeSize()
       //      if (newBounds.width  < min[0]) newBounds.width  = min[0]
       //      if (newBounds.height < min[1]) newBounds.height = min[1]
       //      node.setSize(newBounds.size)
-      //    —— computeSize() 被当作**最小尺寸**用。返回当前尺寸 ⇒ 任何缩小都被钳回当前尺寸
-      //    ⇒ 表现「只能放大、不能缩小」（且与 userSized / applyLayout 都无关，改那些全白费）。
-      node.computeSize = function () { return [MIN_W, MIN_H]; };
+      //    这里回报「当前 UI 所需高度」（面板 y 偏移 + computedHeight）⇒ 拖到面板底边即被
+      //    锁住，不必等松手后 fitHeight 回弹。它不等于「当前节点高度」：节点被拖高时仍可
+      //    缩回 UI 底边，不会退化成「只能放大不能缩小」。
+      node.computeSize = function () {
+        try {
+          const w = domWidget;
+          if (!w || !_panelH) return [MIN_W, MIN_H];
+          const uiH = Math.round((Number(w.y) || 0) + Number(w.computedHeight || 0));
+          return [MIN_W, Math.max(MIN_H, uiH)];
+        } catch (e) { return [MIN_W, MIN_H]; }
+      };
       // 新建节点直接给默认宽高；已较宽则尊重（从工作流加载的节点在 onConfigure 后会以保存尺寸为准）
       if (!(node.size && node.size[0] >= DEF_W)) {
         const w = (node.size && node.size[0] > 0) ? Math.max(node.size[0], DEF_W) : DEF_W;
@@ -1574,9 +1600,9 @@ app.registerExtension({
           au.style.display = "block";
           au.style.pointerEvents = "auto";
           wrap.appendChild(au);
-          const w = node.addDOMWidget(AUDIO_WIDGET, "audio", wrap, {
+          const w = guardDomWidgetWidth(node.addDOMWidget(AUDIO_WIDGET, "audio", wrap, {
             canvasOnly: true, hideOnZoom: false,
-          });
+          }), node);
           w.serialize = false;
           // 🔴 高度固定 42px、宽度跟随节点 ⇒ 不撑节点、不留空白，与图像/视频预览同口径。
           w.computeLayoutSize = () => ({ minHeight: 42, maxHeight: 42, minWidth: 40 });
@@ -1652,9 +1678,9 @@ app.registerExtension({
               requestAnimationFrame(syncGridAvail);
             },
           });
-          const w = node.addDOMWidget(GRID_WIDGET, "video", g.root, {
+          const w = guardDomWidgetWidth(node.addDOMWidget(GRID_WIDGET, "video", g.root, {
             canvasOnly: true, hideOnZoom: false,
-          });
+          }), node);
           w.serialize = false;
           // 🔴 minHeight ＝「宫格 widget 的 y 偏移 + 内容地板」＝**绝对节点高度下限**。
           //    官方拖拽缩放会硬 clamp 到它 ⇒ 预览永远不会被节点下边缘裁掉。
@@ -3289,13 +3315,13 @@ app.registerExtension({
       //      minHeight = maxHeight = 面板内容高 + 上下边距
       //      ⇒ 面板既不被拉伸留白（不再「下方预留一大片空白」），也不会被压扁；
       //      ⇒ 剩余空间留给官方图像预览控件（生成图像后自动在面板下方弹出图像区）。
-      domWidget = node.addDOMWidget("media_ui", "media_save_ui", root, {
+      domWidget = guardDomWidgetWidth(node.addDOMWidget("media_ui", "media_save_ui", root, {
         serialize: false,
         hideOnZoom: false,
         // 量到之前先退回「可伸缩」的默认行为，避免面板被算成 0 高而消失
         getMinHeight: () => (_panelH > 0 ? _panelH : 50),
         getMaxHeight: () => (_panelH > 0 ? _panelH : undefined),
-      });
+      }), node);
 
       // 诊断用：面板是否真的收到了指针事件、点在哪个控件上（排查「点不动」时看控制台 F12）
       let _jmsHits = 0;
