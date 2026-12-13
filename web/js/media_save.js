@@ -1222,7 +1222,8 @@ app.registerExtension({
       for (const name of ["filename_prefix", "图像格式", "无损", "质量", "压缩级别",
         "视频容器", "帧率", "视频编码", "视频质量", "输出帧率", "音频格式", "音频质量",
         "保存潜空间", "解码方式", "分块尺寸", "分块重叠", "时间分块", "时间重叠",
-        "解码精度", "清理缓存", "清理时机", "写入元数据", "临时预览", "VAE1", "VAE2"]) {
+        "解码精度", "清理缓存", "清理时机", "写入元数据", "临时预览", "VAE1", "VAE2",
+        "输出分类"]) {
         W[name] = getWidget(node, name);
       }
       // 🔴 控件默认值快照：ComfyUI 的 number 控件**不**把默认值存进 `widget.options.default`
@@ -1422,24 +1423,11 @@ app.registerExtension({
         const changed = (v !== tab);
         tab = v;
         if (changed) {
-          // 🔴 只有「视频」分类才会输出视频 —— 切到非视频分类一律把「视频格式」置
-          //    「不保存视频」（以前这儿的值是「关」，现已下线）。
-          //    早点不重置会让上一轮在「视频」分类里选过的 MP4 静默生效，
-          //    多图批次被擅自合成 MP4（用户报的「居然生成了 mp4」）。
-          const _vBefore = String(W["视频容器"]?.value ?? NONE_VIDEO);
-          if (tab === "video") {
-            // 切回视频分类：悄悄还原上一次真正选过的容器（首次则回落到默认容器）。
-            //    🔴 用户显式选过「不保存视频」时不还原 —— 那是他自己的选择，不能偷偷改掉
-            //    （标记记在 node.properties.jms_vid_none，随工作流一起存）。
-            const _noneByChoice = node.properties?.jms_vid_none === true;
-            if ((_vBefore === NONE_VIDEO && !_noneByChoice) || _vBefore === "关") {
-              setWidgetValue(node, W["视频容器"], lastVideoContainer || DEF_VIDEO);
-            }
-          } else {
-            if (_vBefore !== NONE_VIDEO && _vBefore !== "关") lastVideoContainer = _vBefore;
-            setWidgetValue(node, W["视频容器"], NONE_VIDEO);
-            if (tab === "audio") setWidgetValue(node, W["音频格式"], "FLAC");
-          }
+          // 🔴🔴 三页彻底隔离（哥哥设计规范）：切 tab 只写内部「输出分类」标记，
+          //    三个格式 widget（视频容器 / 音频格式 / 图像格式）一律不动、各页保值。
+          //    后端按「输出分类」只处理当前页、忽略另外两页 ⇒ 切页不再互相污染。
+          const TAB2PAGE = { video: "视频", image: "图像", audio: "音频" };
+          setWidgetValue(node, W["输出分类"], TAB2PAGE[tab] || "视频");
           try { node.properties.jms_tab = tab; } catch (e) { /* 忽略 */ }
         }
         node._jmsRefresh?.();
@@ -2545,25 +2533,16 @@ app.registerExtension({
       node._jmsPersistLastRun = function (payload) {
         try { node.properties._jmsLastRun = JSON.stringify(payload || {}); } catch (e) { /* 序列化失败忽略 */ }
       };
-      // 供 onConfigure 复用：把「分类」恢复成工作流里保存的那一个，
-      // 并保证「非视频分类 ⇒ 视频格式=关」（旧工作流里遗留的 MP4 在这里被清掉）。
+      // 供 onConfigure 复用：把「分类」恢复成工作流里保存的那一个，并同步内部「输出分类」标记。
+      // 🔴🔴 三页彻底隔离：只把 tab 对应的页面写进「输出分类」，三个格式 widget 一律保值不动。
+      //    仅处理历史遗留的「关」→「不保存X」升级（与页面隔离无关，纯格式迁移）。
       node._jmsSyncTab = (v) => {
         tab = TAB_VALUES.includes(String(v)) ? String(v) : "image";
-        // 🔴 老工作流里存的「关」已被「不保存X」取代，这里一次性升级：
-        //    视频分类下沿用它当年对等的落盘行为（落到 MP4），其余分类升级为「不保存视频」；
-        //    音频一律升级为「不保存音频」（不落盘音频 ⇒ 自动强制落盘 .latent）。
-        const _v0 = String(W["视频容器"]?.value ?? NONE_VIDEO);
-        const _a0 = String(W["音频格式"]?.value ?? NONE_AUDIO);
-        if (_v0 === "关") {
-          setWidgetValue(node, W["视频容器"], tab === "video" ? DEF_VIDEO : NONE_VIDEO);
-        }
-        if (_a0 === "关") setWidgetValue(node, W["音频格式"], NONE_AUDIO);
-        // 🔴 离开视频分类 ⇒ 视频输出暂停（置「不保存视频」），但已在「不保存视频」的原样保留
-        //    （那正是用户自己的选择，不能偷偷改回别的值）。
-        const _v = String(W["视频容器"]?.value ?? NONE_VIDEO);
-        if (tab !== "video" && _v !== NONE_VIDEO) {
-          setWidgetValue(node, W["视频容器"], NONE_VIDEO);
-        }
+        const TAB2PAGE = { video: "视频", image: "图像", audio: "音频" };
+        setWidgetValue(node, W["输出分类"], TAB2PAGE[tab] || "视频");
+        // 老工作流里存的「关」→「不保存X」一次性格式迁移（不改页面归属）。
+        if (String(W["视频容器"]?.value ?? "") === "关") setWidgetValue(node, W["视频容器"], NONE_VIDEO);
+        if (String(W["音频格式"]?.value ?? "") === "关") setWidgetValue(node, W["音频格式"], NONE_AUDIO);
       };
 
       function hasWired(inputName) {
@@ -3282,6 +3261,12 @@ app.registerExtension({
       /* ======================= 初始化 ======================= */
       requestAnimationFrame(() => {
         healFormatValue();
+        // 🔴 新建节点的「输出分类」仍是后端默认「自动」⇒ 写成当前 tab，启用三页隔离。
+        //    旧工作流加载走 onConfigure → _jmsSyncTab，那里已单独同步，不受此处影响。
+        if (String(W["输出分类"]?.value ?? "") === "自动") {
+          const TAB2PAGE = { video: "视频", image: "图像", audio: "音频" };
+          setWidgetValue(node, W["输出分类"], TAB2PAGE[tab] || "图像");
+        }
         refresh();
         loadMetaTables();
         loadVaeState();
